@@ -1,0 +1,31 @@
+{
+  "name": "opencode-notion-agent",
+  "version": "1.0.0",
+  "description": "Automated task management system that processes Notion database tasks and logs runs to Notion",
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts 2>/dev/null || tsx src/index.ts",
+    "dev": "bun run --watch src/index.ts 2>/dev/null || tsx watch src/index.ts",
+    "start:node": "tsx src/index.ts",
+    "start:bun": "bun run src/index.ts"
+  },
+  "keywords": [
+    "notion",
+    "automation",
+    "task-management",
+    "run-log"
+  ],
+  "author": "Lee Adkins",
+  "license": "MIT",
+  "dependencies": {
+    "@notionhq/client": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "dotenv": "^17.4.2",
+    "tsx": "^4.23.12"
+  },
+  "engines": {
+    "bun": ">=1.0.0"
+  }
+}

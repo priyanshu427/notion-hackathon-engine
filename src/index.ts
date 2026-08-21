@@ -31,6 +31,22 @@ interface NotionTask {
   status: string;
   agent: string;
   url: string;
+  region: string;
+  instanceType: string;
+  instanceCount: number;
+  environment: string;
+}
+
+interface ProvisionNode {
+  instance_id: string;
+  ip: string;
+}
+
+interface ProvisionResponse {
+  status: string;
+  message: string;
+  instances: ProvisionNode[];
+  cost_est: string;
 }
 
 /**
@@ -55,12 +71,35 @@ function extractTask(page: any): NotionTask {
     agentProp?.people?.[0]?.name ||
     "Unknown";
 
+  const regionProp = page.properties.Region || page.properties.region;
+  const region = regionProp?.select?.name || "us-east-1";
+
+  const typeProp =
+    page.properties["Instance Type"] ||
+    page.properties.InstanceType ||
+    page.properties.instance_type;
+  const instanceType = typeProp?.select?.name || "t3.micro";
+
+  const countProp =
+    page.properties["Instance Count"] ||
+    page.properties.InstanceCount ||
+    page.properties.instance_count;
+  const instanceCount =
+    typeof countProp?.number === "number" ? countProp.number : 1;
+
+  const envProp = page.properties.Environment || page.properties.environment;
+  const environment = envProp?.select?.name || "Staging";
+
   return {
     pageId: page.id,
     title,
     status,
     agent,
     url: page.url,
+    region,
+    instanceType,
+    instanceCount,
+    environment,
   };
 }
 
@@ -160,9 +199,10 @@ async function markTaskDone(pageId: string): Promise<boolean> {
 /**
  * Append a timestamped record to the Notion Run Log database
  */
-async function appendRunLogRecord(task: NotionTask): Promise<boolean> {
-  const timestamp = new Date().toISOString();
-
+async function appendRunLogRecord(
+  task: NotionTask,
+  provisionData?: ProvisionResponse,
+): Promise<boolean> {
   if (!NOTION_RUN_LOG_DATABASE_ID) {
     console.log(
       `ℹ️  NOTION_RUN_LOG_DATABASE_ID is not set in .env. Skipped writing to Run Log database.`,
@@ -174,75 +214,68 @@ async function appendRunLogRecord(task: NotionTask): Promise<boolean> {
     `📝 Appending timestamped record to Notion Run Log database...`,
   );
 
+  let statusName = "Success";
+  let textContent = "";
+
+  if (provisionData) {
+    if (provisionData.status === "Rejected") {
+      statusName = "Rejected";
+      textContent = `[Rejected] ${provisionData.message}`;
+    } else {
+      statusName = provisionData.status || "Success";
+      const nodesStr = (provisionData.instances || [])
+        .map((node) => `${node.instance_id}(${node.ip})`)
+        .join(", ");
+      textContent = `[Provisioned] ${task.instanceCount}x ${task.instanceType} in ${task.region} (${task.environment}) | Cost: ${provisionData.cost_est} | Nodes: ${nodesStr}`;
+    }
+  } else {
+    textContent = `Execution completed for task ID: ${task.pageId}`;
+  }
+
   try {
-    // Attempt creating a new page/row in the Run Log database
     await notion.pages.create({
       parent: {
         database_id: NOTION_RUN_LOG_DATABASE_ID,
       },
       properties: {
-        "Action": {
+        Action: {
           title: [
             {
               text: {
-                content: `Run Log: ${task.title}`,
+                content: task.title,
               },
             },
           ],
         },
-        "Status": {
+        Status: {
           select: {
-            name: "Success",
+            name: statusName,
           },
         },
-        "Text": {
+        Text: {
           rich_text: [
             {
               text: {
-                content: `Execution completed for task ID: ${task.pageId}`,
+                content: textContent,
               },
             },
           ],
-        }
-      }
-    }); // <-- Add this closing line!
+        },
+      },
+    });
 
     console.log(
-      `✓ Appended timestamped run log entry to database (${NOTION_RUN_LOG_DATABASE_ID})`
+      `✓ Appended timestamped run log entry to database (${NOTION_RUN_LOG_DATABASE_ID})`,
     );
     return true;
   } catch (error: any) {
-    // Fallback attempt for simplified schema (Title property only)
-    try {
-      await notion.pages.create({
-        parent: {
-          database_id: NOTION_RUN_LOG_DATABASE_ID,
-        },
-        properties: {
-          Title: {
-            title: [
-              {
-                text: {
-                  content: `[${timestamp}] Executed: ${task.title}`,
-                },
-              },
-            ],
-          },
-        },
-      });
-      console.log(
-        `✓ Appended fallback run log entry to database (${NOTION_RUN_LOG_DATABASE_ID})`,
-      );
-      return true;
-    } catch (fallbackError: any) {
-      console.warn(
-        `⚠️ Could not append record to Notion Run Log database: ${error.message || error}`,
-      );
-      console.warn(
-        `   Please verify NOTION_RUN_LOG_DATABASE_ID and ensure database is shared with your integration.`,
-      );
-      return false;
-    }
+    console.warn(
+      `⚠️ Could not append record to Notion Run Log database: ${error.message || error}`,
+    );
+    console.warn(
+      `   Please verify NOTION_RUN_LOG_DATABASE_ID and ensure database is shared with your integration.`,
+    );
+    return false;
   }
 }
 
@@ -267,23 +300,54 @@ async function processTasks() {
 
   for (const task of tasks) {
     const timestamp = new Date().toISOString();
-    console.log(`\n⚡ [${timestamp}] DIRECT SIMULATED ACTION TRIGGERED`);
+    console.log(`\n⚡ [${timestamp}] PROVISIONING ACTION TRIGGERED`);
     console.log(`   📌 Task Title: "${task.title}"`);
     console.log(`   🆔 Page ID: ${task.pageId}`);
     console.log(`   🔗 URL: ${task.url}`);
     console.log(`   👤 Agent: ${task.agent}`);
     console.log(`   📊 Current Status: ${task.status}`);
+    console.log(`   🌐 Region: ${task.region} | Type: ${task.instanceType} | Count: ${task.instanceCount} | Env: ${task.environment}`);
 
-    // Action 1: Log the event locally
-    console.log(`   ⚙️  Executing simulated task action...`);
+    // Action 1: Call FastAPI backend to provision infrastructure
+    console.log(`   ⚙️  Calling cloud infrastructure provisioner service...`);
+    let provisionData: ProvisionResponse | undefined;
+    try {
+      const response = await fetch("http://127.0.0.1:8000/provision", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          taskId: task.pageId,
+          title: task.title,
+          region: task.region,
+          instance_type: task.instanceType,
+          instance_count: task.instanceCount,
+          environment: task.environment,
+        }),
+      });
+
+      if (response.ok) {
+        provisionData = (await response.json()) as ProvisionResponse;
+        console.log(`   ✅ Infrastructure provisioner response:`, provisionData);
+      } else {
+        console.error(
+          `   ❌ Provisioner service returned error status: ${response.status}`,
+        );
+      }
+    } catch (err: any) {
+      console.error(
+        `   ❌ Failed to connect to provisioner service: ${err.message || err}`,
+      );
+    }
 
     // Action 2: Update task in Notion to Done
     const success = await markTaskDone(task.pageId);
 
     // Action 3: Append timestamped record to Notion Run Log database
     if (success) {
-      await appendRunLogRecord(task);
-      console.log(`✅ Successfully completed simulated action for "${task.title}"\n`);
+      await appendRunLogRecord(task, provisionData);
+      console.log(`✅ Successfully completed processing for "${task.title}"\n`);
     } else {
       console.error(
         `❌ Failed to update Notion status for task "${task.title}"\n`,

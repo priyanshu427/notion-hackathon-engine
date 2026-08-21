@@ -1,67 +1,197 @@
-# Notion Task Automation & Run Logger
+# 🚀 Automated Cloud Infrastructure Provisioner
 
-Automated task management system that monitors a Notion database for tasks with `Status = "Todo"`, triggers direct simulated action, updates the task in Notion to `Done`, and appends a timestamped record to a Notion Run Log database.
+An enterprise-grade, decoupled **Internal Developer Platform (IDP)** architecture leveraging **Notion** as a Human-in-the-Loop (HITL) control panel, a **Node.js** middleware poller, and a high-performance **FastAPI** business logic engine.
 
-## How It Works
+---
 
-1. **Every 30 minutes** (or when manually triggered via `.trigger`), the poller queries your Notion task database.
-2. **Finds tasks** with `Status = "Todo"`.
-3. **Executes action**:
-   - Logs the execution event with details to `stdout`.
-   - Updates the task status in Notion to `"Done"`.
-   - Adds an automated completion comment on the task page.
-   - Appends a new timestamped page record to the configured Notion Run Log database.
+## 📌 Project Overview
 
-## Prerequisites
+This platform decouples cloud infrastructure provisioning requests from backend execution while enforcing security, governance, and human oversight. 
 
-- [Node.js](https://nodejs.org) (v18+) or [Bun](https://bun.sh)
-- A Notion integration with access to your Task database and Run Log database
+External developer tooling (such as CI/CD pipelines, Postman, or API webhooks) ingests infrastructure requests directly into a Notion Task Database. The requests remain strictly paused until an administrator or tech lead reviews the parameters and authorizes execution by moving the task status to `Todo`. 
 
-## Setup
+Once authorized:
+1. A lightweight **Node.js middleware poller** detects the task in real-time.
+2. The poller dispatches the request payload to the **FastAPI logic engine**.
+3. FastAPI evaluates quota constraints, calculates tier-based hourly pricing, and generates virtual cloud nodes.
+4. Execution results—whether successfully provisioned nodes or rejected quota breaches—are immutably logged to a dedicated **Notion Run Log** database.
 
-### 1. Install Dependencies
+---
 
-```bash
-npm install
-# or: bun install
+## ✨ Key Features
+
+- **📡 External API Ingestion**: Infrastructure requests can be injected seamlessly into Notion from any HTTP client or webhook integration (e.g., Postman, GitHub Actions).
+- **👤 Human-in-the-Loop (HITL) Authorization**: Safety first. Provisioning logic will not execute until an authorized team member reviews the request and transitions the status to `Todo`.
+- **🛡️ Business Logic & Quota Enforcement (FastAPI)**: Strict environment quotas are enforced:
+  - **Staging**: Maximum 3 instances.
+  - **Production**: Maximum 8 instances.
+  - Quota breaches are immediately rejected with clear status logging and $0 cost impact.
+- **💰 Dynamic Cost Calculation**: Real-time hourly cost estimation based on compute tiers:
+  - `t3.micro`: $0.0104 / hr
+  - `t3.large`: $0.0832 / hr
+  - `c5.xlarge`: $0.1700 / hr
+- **📜 Immutable Audit Trail**: Automatically writes full execution logs—including node IDs (`i-xxxxxx`), private IP assignments (`10.0.x.x`), dynamic costs, or rejection details—into a central Notion Run Log database.
+
+---
+
+## 🏗️ System Architecture
+
+```
+[ External API / Postman ]
+          │
+          ▼ (HTTP POST / Create Page)
+┌──────────────────────────────────────────┐
+│          Notion Task Database            │
+│  (Pending -> Human Reviews & Sets "Todo")│
+└────────────────────┬─────────────────────┘
+                     │
+                     ▼ (3-second Polling / .trigger)
+┌──────────────────────────────────────────┐
+│          Node.js Middleware Poller        │
+└────────────────────┬─────────────────────┘
+                     │
+                     ▼ (POST /provision)
+┌──────────────────────────────────────────┐
+│          FastAPI Logic Engine            │
+│  • Quota Check (Staging: 3, Prod: 8)     │
+│  • Pricing Calculation                   │
+│  • Node ID & IP Allocation               │
+└────────────────────┬─────────────────────┘
+                     │
+                     ▼ (Create Run Log Page)
+┌──────────────────────────────────────────┐
+│           Notion Run Log DB              │
+│  [Provisioned] / [Rejected] Audit Entry  │
+└──────────────────────────────────────────┘
 ```
 
-### 2. Create Notion Integration & Get Token
+---
 
-1. Go to [Notion Integrations](https://www.notion.so/my-integrations).
-2. Click **New integration** and save.
-3. Copy the **Internal Integration Token** (`NOTION_TOKEN`).
-4. **Share your Task database and Run Log database** with your integration (Notion Database Page $\rightarrow$ `•••` $\rightarrow$ Connections $\rightarrow$ Add your integration).
+## ⚙️ Setup & Installation
 
-### 3. Configure Environment Variables
+### 1. Environment Configuration (`.env`)
 
-Copy `.env.example` to `.env`:
-
-```bash
-cp .env.example .env
-```
-
-Set the variables in `.env`:
+Create a `.env` file in the root directory:
 
 ```env
-NOTION_TOKEN=secret_xxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-NOTION_DATABASE_ID=12345678-90ab-cdef-1234-567890abcdef
-NOTION_RUN_LOG_DATABASE_ID=98765432-10fe-dcba-4321-0987654321ba
-CHECK_INTERVAL_MINUTES=30
+# Notion Integration Token
+NOTION_TOKEN=secret_your_notion_integration_token_here
+
+# Notion Task Database ID
+NOTION_DATABASE_ID=our_task_database_id_here
+
+# Notion Run Log Database ID
+NOTION_RUN_LOG_DATABASE_ID=your_run_log_database_id_here
+
+# Fast Polling Interval in minutes (0.05 = ~3 seconds )
+CHECK_INTERVAL_MINUTES=0.05
+
+# Trigger file for immediate manual check
 TRIGGER_FILE=.trigger
 ```
 
-### 4. Run the Task Logger
+### 2. Node.js Poller Setup
+
+Install Node.js dependencies:
 
 ```bash
-npm start
-# or: bun run start
+npm install
 ```
 
-### Manual Triggering
+### 3. FastAPI Service Setup (`uv`)
 
-To trigger an immediate database check without waiting for the interval timer:
+Create a Python virtual environment and install backend dependencies using `uv`:
 
 ```bash
-touch .trigger
+# Create virtual environment
+uv venv
+
+# Activate virtual environment
+source .venv/bin/activate
+
+# Install Python requirements
+uv pip install -r service/requirements.txt
+```
+
+---
+
+## 🚀 Running the Application
+
+The system requires two concurrent processes running in separate terminal windows:
+
+### Terminal 1: FastAPI Logic Engine
+```bash
+source .venv/bin/activate
+fastapi dev service/main.py
+```
+*(Runs backend server on `http://127.0.0.1:8000`)*
+
+### Terminal 2: Node.js Notion Poller
+```bash
+npm start
+```
+*(Monitors Notion Task DB every 3 seconds for `Status = "Todo"`)*
+
+> **Tip**: You can also touch the trigger file anytime to force an immediate check:
+> ```bash
+> touch .trigger
+> ```
+
+---
+
+## 🧪 Demo / API Request Payload
+
+To test external API ingestion, send a `POST` request to the Notion API to create a page in your Notion Task Database.
+
+### Request Endpoint
+`POST https://api.notion.com/v1/pages`
+
+### Headers
+```http
+Authorization: Bearer <YOUR_NOTION_TOKEN>
+Notion-Version: 2022-06-28
+Content-Type: application/json
+```
+
+### Sample JSON Payload
+```json
+{
+  "parent": {
+    "database_id": "3c2493a5163c80e1bbb7f3c87db98d9d"
+  },
+  "properties": {
+    "Name": {
+      "title": [
+        {
+          "text": {
+            "content": "Production Cache Node Cluster"
+          }
+        }
+      ]
+    },
+    "Status": {
+      "select": {
+        "name": "Todo"
+      }
+    },
+    "Region": {
+      "select": {
+        "name": "ap-south-1"
+      }
+    },
+    "Instance Type": {
+      "select": {
+        "name": "t3.large"
+      }
+    },
+    "Instance Count": {
+      "number": 2
+    },
+    "Environment": {
+      "select": {
+        "name": "Production"
+      }
+    }
+  }
+}
 ```

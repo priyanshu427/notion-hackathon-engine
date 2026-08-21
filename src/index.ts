@@ -8,11 +8,9 @@ const NOTION_TOKEN = process.env.NOTION_TOKEN!;
 const NOTION_DATABASE_ID = process.env.NOTION_DATABASE_ID!;
 const NOTION_RUN_LOG_DATABASE_ID =
   process.env.NOTION_RUN_LOG_DATABASE_ID || "";
-const CHECK_INTERVAL_MINUTES = parseInt(
+const CHECK_INTERVAL_MINUTES = parseFloat(
   process.env.CHECK_INTERVAL_MINUTES || "30",
 );
-const AGENT_NAME =
-  process.env.AGENT_NAME || process.env.OPENCODE_AGENT_NAME || "OpenCode";
 const TRIGGER_FILE = process.env.TRIGGER_FILE || ".trigger";
 
 // Validate required env vars
@@ -29,7 +27,6 @@ interface NotionTask {
   pageId: string;
   title: string;
   status: string;
-  agent: string;
   url: string;
   region: string;
   instanceType: string;
@@ -64,13 +61,6 @@ function extractTask(page: any): NotionTask {
   const status =
     statusProp?.status?.name || statusProp?.select?.name || "Unknown";
 
-  const agentProp = page.properties.Agent;
-  const agent =
-    agentProp?.select?.name ||
-    agentProp?.status?.name ||
-    agentProp?.people?.[0]?.name ||
-    "Unknown";
-
   const regionProp = page.properties.Region || page.properties.region;
   const region = regionProp?.select?.name || "us-east-1";
 
@@ -94,7 +84,6 @@ function extractTask(page: any): NotionTask {
     pageId: page.id,
     title,
     status,
-    agent,
     url: page.url,
     region,
     instanceType,
@@ -304,7 +293,6 @@ async function processTasks() {
     console.log(`   📌 Task Title: "${task.title}"`);
     console.log(`   🆔 Page ID: ${task.pageId}`);
     console.log(`   🔗 URL: ${task.url}`);
-    console.log(`   👤 Agent: ${task.agent}`);
     console.log(`   📊 Current Status: ${task.status}`);
     console.log(`   🌐 Region: ${task.region} | Type: ${task.instanceType} | Count: ${task.instanceCount} | Env: ${task.environment}`);
 
